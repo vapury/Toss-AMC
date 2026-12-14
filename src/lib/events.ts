@@ -28,6 +28,7 @@ export type KioskEvent =
       scrollTop?: number | null;
       scrollRatio?: number | null;
     }
+  | { type: 'settings_updated' }
   | { type: 'kiosk_reset' };
 
 export function emitKioskEvent(event: KioskEvent) {

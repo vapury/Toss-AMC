@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getHospitalSettings, updateHospitalSettings } from '@/lib/db';
+import { emitKioskEvent } from '@/lib/events';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,5 +13,6 @@ export async function GET() {
 export async function PUT(request: Request) {
   const body = await request.json();
   const updated = updateHospitalSettings(body);
+  emitKioskEvent({ type: 'settings_updated' });
   return NextResponse.json(updated);
 }

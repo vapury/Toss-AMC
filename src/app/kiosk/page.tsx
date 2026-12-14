@@ -147,17 +147,30 @@ export default function KioskPage() {
     }, 800);
   };
 
+  const fetchIdleSettings = async () => {
+    try {
+      const res = await fetch('/api/settings', { cache: 'no-store' });
+      if (!res.ok) return;
+      const s = await res.json();
+      setQrBaseUrl(s.qr_base_url || '');
+      setIdleSettings({
+        hospital_name: s.hospital_name || '우리동물병원',
+        idle_title: s.idle_title || '',
+        idle_subtitle: s.idle_subtitle || '',
+        idle_theme: s.idle_theme || 'blue',
+        idle_image: s.idle_image || '',
+        idle_show_clock: s.idle_show_clock ?? 1,
+      });
+    } catch {
+      // ignore
+    }
+  };
+
   const fetchActive = async (smooth = false) => {
     try {
       const res = await fetch('/api/kiosk/active', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
-      if (typeof data.qrBaseUrl === 'string') {
-        setQrBaseUrl(data.qrBaseUrl);
-      }
-      if (data.idleSettings) {
-        setIdleSettings(data.idleSettings);
-      }
       if (data.bloodReport) {
         if (activeBloodIdRef.current === data.bloodReport.id) {
           // 이미 표시중인 리포트면 포커스만 동기화
@@ -241,6 +254,7 @@ export default function KioskPage() {
       };
       reportViewport();
       window.addEventListener('resize', reportViewport);
+      fetchIdleSettings();
       fetchActive(false);
 
       const es = new EventSource('/api/kiosk/stream');
@@ -249,6 +263,8 @@ export default function KioskPage() {
           const evt = JSON.parse(e.data);
           if (evt.type === 'consent_sent' || evt.type === 'blood_report_sent') {
             fetchActive(true);
+          } else if (evt.type === 'settings_updated') {
+            fetchIdleSettings();
           } else if (evt.type === 'blood_focus') {
             if (evt.panelFilter) setRemoteFilter(evt.panelFilter);
             setRemoteSubCategory(evt.subCategory || null);
@@ -278,22 +294,37 @@ export default function KioskPage() {
         }
       };
 
-      const poll = setInterval(() => {
-        if (!activeConsentIdRef.current) {
-          fetchActive(true);
-        }
-      }, 350);
+      // 대기 중엔 2초 간격(초저부하), 혈액검사 1:1 미러링 중일 때만 0.4초 간격으로 동적 폴링
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let stopped = false;
+      const schedulePoll = () => {
+        if (stopped) return;
+        const delay = activeBloodIdRef.current ? 400 : 2000;
+        pollTimer = setTimeout(async () => {
+          if (!activeConsentIdRef.current) {
+            await fetchActive(true);
+          }
+          schedulePoll();
+        }, delay);
+      };
+      schedulePoll();
+
+      // 대기 화면 설정(배경/문구/QR주소)은 30초마다 가볍게 갱신
+      const settingsPoll = setInterval(fetchIdleSettings, 30000);
 
       return () => {
+        stopped = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        clearInterval(settingsPoll);
         window.removeEventListener('resize', reportViewport);
         es.close();
-        clearInterval(poll);
       };
     }
 
     // 미러 모드(?mirror=1): 리포트만 즉시 로드
+    fetchIdleSettings();
     fetchActive(false);
-    const mirrorPoll = setInterval(() => fetchActive(false), 1500);
+    const mirrorPoll = setInterval(() => fetchActive(false), 2000);
     return () => clearInterval(mirrorPoll);
   }, []);
 
