@@ -19,6 +19,7 @@ import {
   GripVertical,
   Activity,
   Monitor,
+  MonitorOff,
   Upload,
 } from 'lucide-react';
 import type {
@@ -446,6 +447,15 @@ export default function AdminPage() {
     }
   };
 
+  const handleResetKiosk = async () => {
+    const res = await fetch('/api/kiosk/reset', { method: 'POST' });
+    if (res.ok) {
+      showToast('토스 프론트를 대기 화면으로 전환했습니다.');
+      const cRes = await fetch('/api/consents', { cache: 'no-store' });
+      if (cRes.ok) setConsents(await cRes.json());
+    }
+  };
+
   const handleSendToKiosk = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.owner_name.trim() || !form.pet_name.trim() || !form.surgery_name.trim()) {
@@ -527,6 +537,14 @@ export default function AdminPage() {
               혈액검사 설명
             </button>
           </div>
+          <button
+            type="button"
+            onClick={handleResetKiosk}
+            className="text-xs sm:text-sm px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold flex items-center gap-1.5 transition-colors"
+          >
+            <MonitorOff className="w-4 h-4" />
+            화면 내리기
+          </button>
         </div>
         <div className="flex items-center gap-3">
           <Link
