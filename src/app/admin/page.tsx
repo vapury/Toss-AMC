@@ -21,6 +21,8 @@ import {
   Monitor,
   MonitorOff,
   Upload,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 import type {
   ConsentRecord,
@@ -100,6 +102,7 @@ export default function AdminPage() {
   const [templates, setTemplates] = useState<SurgeryTemplate[]>([]);
   const [consents, setConsents] = useState<ConsentRecord[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [parsingChart, setParsingChart] = useState(false);
   const [showSendConfirm, setShowSendConfirm] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -447,6 +450,89 @@ export default function AdminPage() {
     }
   };
 
+  const applyExtractedPatient = (p: ExtractedPatientInfo) => {
+    if (p.pet_birth && /^\d{4}-\d{2}-\d{2}$/.test(p.pet_birth)) {
+      const birth = new Date(p.pet_birth);
+      const now = new Date();
+      let months =
+        (now.getFullYear() - birth.getFullYear()) * 12 +
+        (now.getMonth() - birth.getMonth());
+      if (now.getDate() < birth.getDate()) months -= 1;
+      if (months >= 0) {
+        const y = Math.floor(months / 12);
+        const m = months % 12;
+        setAgeYears(y > 0 ? String(y) : '');
+        setAgeMonths(m > 0 || y === 0 ? String(m) : '');
+      }
+    }
+    setForm((prev) => ({
+      ...prev,
+      owner_name: p.owner_name || prev.owner_name,
+      owner_phone: p.owner_phone
+        ? formatPhoneNumber(p.owner_phone)
+        : prev.owner_phone,
+      owner_address: p.owner_address || prev.owner_address,
+      pet_name: p.pet_name || prev.pet_name,
+      pet_species:
+        p.pet_species === '고양이' || p.pet_species === '개'
+          ? p.pet_species
+          : prev.pet_species,
+      pet_breed: p.pet_breed || prev.pet_breed,
+      pet_sex: p.pet_sex || prev.pet_sex,
+      pet_notes: p.pet_weight ? `체중 ${p.pet_weight}` : prev.pet_notes,
+    }));
+    setOwnerAddressDetail('');
+  };
+
+  const handleParseConsentChartFile = (file: File) => {
+    if (file.type !== 'application/pdf' && !file.type.startsWith('image/')) {
+      showToast('PDF 또는 이미지 파일만 지원합니다.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      setParsingChart(true);
+      try {
+        const res = await fetch('/api/consents/parse-chart', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileDataUrl: reader.result }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || '차트 분석에 실패했습니다.');
+          return;
+        }
+        if (data.patient) {
+          applyExtractedPatient(data.patient);
+          showToast('차트에서 보호자·동물 정보를 자동 입력했습니다!');
+        }
+      } finally {
+        setParsingChart(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // 수술 동의서 탭에서 Ctrl+V 이미지 붙여넣기 시 즉시 보호자·동물 정보 자동 입력
+  useEffect(() => {
+    if (activeTab !== 'consent') return;
+    const onPaste = (e: ClipboardEvent) => {
+      const clipItems = e.clipboardData?.items;
+      if (!clipItems) return;
+      for (const item of Array.from(clipItems)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) handleParseConsentChartFile(file);
+          break;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeTab]);
+
   const handleResetKiosk = async () => {
     const res = await fetch('/api/kiosk/reset', { method: 'POST' });
     if (res.ok) {
@@ -664,40 +750,7 @@ export default function AdminPage() {
           defaultPetBreed={form.pet_breed}
           onToast={showToast}
           onApplyPatientToConsent={(p: ExtractedPatientInfo) => {
-            // 생년월일로 나이(년/개월) 자동 계산
-            if (p.pet_birth && /^\d{4}-\d{2}-\d{2}$/.test(p.pet_birth)) {
-              const birth = new Date(p.pet_birth);
-              const now = new Date();
-              let months =
-                (now.getFullYear() - birth.getFullYear()) * 12 +
-                (now.getMonth() - birth.getMonth());
-              if (now.getDate() < birth.getDate()) months -= 1;
-              if (months >= 0) {
-                const y = Math.floor(months / 12);
-                const m = months % 12;
-                setAgeYears(y > 0 ? String(y) : '');
-                setAgeMonths(m > 0 || y === 0 ? String(m) : '');
-              }
-            }
-            setForm((prev) => ({
-              ...prev,
-              owner_name: p.owner_name || prev.owner_name,
-              owner_phone: p.owner_phone
-                ? formatPhoneNumber(p.owner_phone)
-                : prev.owner_phone,
-              owner_address: p.owner_address || prev.owner_address,
-              pet_name: p.pet_name || prev.pet_name,
-              pet_species:
-                p.pet_species === '고양이' || p.pet_species === '개'
-                  ? p.pet_species
-                  : prev.pet_species,
-              pet_breed: p.pet_breed || prev.pet_breed,
-              pet_sex: p.pet_sex || prev.pet_sex,
-              pet_notes: p.pet_weight
-                ? `체중 ${p.pet_weight}`
-                : prev.pet_notes,
-            }));
-            setOwnerAddressDetail('');
+            applyExtractedPatient(p);
             setActiveTab('consent');
             showToast('차트 환자·보호자 정보를 수술 동의서에 자동 입력했습니다.');
           }}
@@ -709,6 +762,42 @@ export default function AdminPage() {
           onSubmit={handleSendToKiosk}
           className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-sm"
         >
+          {/* 차트 PDF / 캡처 자동 입력 바 */}
+          <label
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const file = e.dataTransfer.files?.[0];
+              if (file) handleParseConsentChartFile(file);
+            }}
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 cursor-pointer transition-colors"
+          >
+            <input
+              type="file"
+              accept="application/pdf,image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleParseConsentChartFile(file);
+                e.target.value = '';
+              }}
+            />
+            <div className="flex items-center gap-2.5 text-indigo-900">
+              {parsingChart ? (
+                <Loader2 className="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="w-5 h-5 text-indigo-600 shrink-0" />
+              )}
+              <div className="text-xs sm:text-sm font-bold">
+                {parsingChart
+                  ? '차트에서 보호자·동물 정보를 추출하고 있습니다...'
+                  : '차트 PDF 드래그 · 클릭 또는 Ctrl + V 붙여넣기로 자동 입력'}
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold shrink-0">
+              파일 선택
+            </span>
+          </label>
           {/* 빠른 수술 템플릿 */}
           <div>
             <div className="flex items-center justify-between mb-2">
