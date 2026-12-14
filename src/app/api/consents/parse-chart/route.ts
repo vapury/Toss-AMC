@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getHospitalSettings } from '@/lib/db';
+import { callGeminiJson } from '@/lib/gemini';
 
 export async function POST(request: Request) {
   const settings = getHospitalSettings();
@@ -42,52 +43,14 @@ export async function POST(request: Request) {
 반드시 순수 JSON만 출력하세요.`;
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: match[1], data: match[2] } },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error('Gemini parse-chart error:', errText);
-      return NextResponse.json(
-        { error: `차트 분석 실패 (${res.status})` },
-        { status: 502 }
-      );
-    }
-
-    const data = await res.json();
-    const rawText: string =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-
-    const parsed = JSON.parse(cleaned);
+    const parsed = await callGeminiJson(apiKey, [
+      { text: prompt },
+      { inline_data: { mime_type: match[1], data: match[2] } },
+    ]);
     return NextResponse.json({ patient: parsed });
   } catch (err) {
-    console.error('parse-chart error:', err);
-    return NextResponse.json(
-      { error: '차트 정보 추출 중 오류가 발생했습니다.' },
-      { status: 500 }
-    );
+    const msg =
+      err instanceof Error ? err.message : '차트 정보 추출 중 오류가 발생했습니다.';
+    return NextResponse.json({ error: msg }, { status: 502 });
   }
 }

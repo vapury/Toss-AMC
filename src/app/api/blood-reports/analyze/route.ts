@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getHospitalSettings } from '@/lib/db';
+import { callGeminiJson } from '@/lib/gemini';
 
 export async function POST(request: Request) {
   const settings = getHospitalSettings();
@@ -82,58 +83,20 @@ export async function POST(request: Request) {
 - 반드시 순수 JSON만 출력하세요.`;
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: prompt }, ...fileParts],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error('Gemini API error:', errText);
-      return NextResponse.json(
-        {
-          error: `Gemini API 호출 실패 (${res.status}). API 키를 확인해 주세요.`,
-        },
-        { status: 502 }
-      );
-    }
-
-    const data = await res.json();
-    const rawText: string =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-
-    const parsed = JSON.parse(cleaned);
+    const parsed = await callGeminiJson(apiKey, [
+      { text: prompt },
+      ...fileParts,
+    ]);
     return NextResponse.json({
       patient: parsed.patient || null,
       summary: parsed.summary || '',
       items: Array.isArray(parsed.items) ? parsed.items : [],
     });
   } catch (err) {
-    console.error('Blood test analyze error:', err);
-    return NextResponse.json(
-      {
-        error:
-          '검사지 분석 중 오류가 발생했습니다. 파일을 다시 올려 시도해 주세요.',
-      },
-      { status: 500 }
-    );
+    const msg =
+      err instanceof Error
+        ? err.message
+        : '검사지 분석 중 오류가 발생했습니다. 파일을 다시 올려 시도해 주세요.';
+    return NextResponse.json({ error: msg }, { status: 502 });
   }
 }
