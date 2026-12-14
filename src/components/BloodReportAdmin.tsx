@@ -194,6 +194,8 @@ export default function BloodReportAdmin({
       }
       setItems(data.items || []);
       if (data.summary) setVetComment(data.summary);
+      // 분석 완료 후 업로드된 임시 파일 목록은 자동 비움 (다음 환자 파일과 섞이지 않도록)
+      setFiles([]);
 
       if (data.patient) {
         const p: ExtractedPatientInfo = data.patient;
@@ -490,12 +492,12 @@ export default function BloodReportAdmin({
             {analyzing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                AI가 차트/검사지를 분석하고 있습니다...
+                차트/검사지를 분석하고 있습니다...
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                AI 자동 분석하기
+                차트 자동 분석하기
               </>
             )}
           </button>
