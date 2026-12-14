@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local hospital DB & PDFs (never push patient data or API keys!)
+/data
+

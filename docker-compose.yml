@@ -1,0 +1,13 @@
+services:
+  toss-amc:
+    image: ghcr.io/vapury/toss-amc:latest
+    container_name: toss-amc
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=Asia/Seoul
+      - DATA_DIR=/app/data
+      - PDF_DIR=/app/data/pdfs
+    volumes:
+      - ./data:/app/data
