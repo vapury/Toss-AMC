@@ -4,8 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Activity,
-  AlertCircle,
-  CheckCircle2,
   Stethoscope,
   Sparkles,
   QrCode,
@@ -261,7 +259,6 @@ export default function BloodReportKiosk({
   const abnormalItems = report.items.filter((i) => i.status !== 'normal');
   const cbcItems = report.items.filter((i) => i.panel === 'CBC');
   const chemItems = report.items.filter((i) => i.panel === 'Chemistry');
-  const normalCount = report.items.length - abnormalItems.length;
 
   const panelItems =
     filter === 'abnormal'
@@ -370,51 +367,10 @@ export default function BloodReportKiosk({
               {report.pet_name}
               {report.pet_breed ? ` (${report.pet_breed})` : ''}
             </h1>
-            <span className="text-[11px] text-slate-400 hidden sm:inline">
-              {report.test_date}
-            </span>
           </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              {...fastTap(() => handleFilterClick('all'), {
-                stopPropagation: true,
-              })}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-full bg-emerald-50 active:bg-emerald-100 text-emerald-700 text-xs font-bold"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 pointer-events-none" />
-              정상 {normalCount}
-            </button>
-            <button
-              type="button"
-              {...fastTap(
-                () =>
-                  handleFilterClick(
-                    abnormalItems.length > 0 ? 'abnormal' : 'all'
-                  ),
-                { stopPropagation: true }
-              )}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-full text-xs font-bold ${
-                abnormalItems.length > 0
-                  ? 'bg-rose-100 active:bg-rose-200 text-rose-700'
-                  : 'bg-slate-100 text-slate-500'
-              }`}
-            >
-              <AlertCircle className="w-3.5 h-3.5 pointer-events-none" />
-              주의 {abnormalItems.length}
-            </button>
-            <button
-              type="button"
-              {...fastTap(() => handleToggleQr(true), {
-                stopPropagation: true,
-              })}
-              className="inline-flex items-center gap-1 px-3.5 py-2 min-h-[38px] rounded-xl bg-slate-900 active:bg-slate-700 text-white text-xs font-bold"
-            >
-              <QrCode className="w-4 h-4 pointer-events-none" />
-              QR
-            </button>
-          </div>
+          <span className="text-xs font-semibold text-slate-400 shrink-0">
+            {report.test_date}
+          </span>
         </div>
 
         {/* CBC / Chemistry / 주의 항목 탭 바 (줄바꿈 허용으로 가로 스크롤 터치 씹힘 방지) */}
@@ -644,6 +600,20 @@ export default function BloodReportKiosk({
           </section>
         ))}
       </main>
+
+      {/* 하단 고정 바: QR 코드로 혈액검사 보고서 받기 */}
+      <footer className="sticky bottom-0 z-20 bg-white/95 backdrop-blur-sm border-t border-slate-200 px-3.5 py-2.5">
+        <div className="max-w-4xl mx-auto">
+          <button
+            type="button"
+            {...fastTap(() => handleToggleQr(true), { stopPropagation: true })}
+            className="w-full py-3 rounded-2xl bg-slate-900 active:bg-slate-800 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm"
+          >
+            <QrCode className="w-5 h-5 pointer-events-none" />
+            QR 코드로 혈액검사 보고서 받기
+          </button>
+        </div>
+      </footer>
 
       {/* QR 코드 보고서 다운로드 팝업 */}
       {showQr && (

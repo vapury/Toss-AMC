@@ -1,3 +1,5 @@
+export type IdleTheme = 'blue' | 'emerald' | 'dark' | 'warm';
+
 export interface HospitalSettings {
   id: number;
   hospital_name: string;
@@ -5,6 +7,11 @@ export interface HospitalSettings {
   vet_license: string;
   gemini_api_key?: string;
   qr_base_url?: string;
+  idle_title?: string;
+  idle_subtitle?: string;
+  idle_theme?: IdleTheme;
+  idle_image?: string;
+  idle_show_clock?: number;
 }
 
 export interface BloodTestItem {

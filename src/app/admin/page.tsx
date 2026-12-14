@@ -18,10 +18,13 @@ import {
   Search,
   GripVertical,
   Activity,
+  Monitor,
+  Upload,
 } from 'lucide-react';
 import type {
   ConsentRecord,
   HospitalSettings,
+  IdleTheme,
   SurgeryTemplate,
 } from '@/lib/types';
 import { searchBreeds } from '@/lib/breeds';
@@ -85,8 +88,14 @@ export default function AdminPage() {
     vet_license: '제 12345 호',
     gemini_api_key: '',
     qr_base_url: '',
+    idle_title: '',
+    idle_subtitle: '수의사가 안내 화면을 전송하면 자동으로 열립니다.',
+    idle_theme: 'blue',
+    idle_image: '',
+    idle_show_clock: 1,
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [showIdleModal, setShowIdleModal] = useState(false);
   const [templates, setTemplates] = useState<SurgeryTemplate[]>([]);
   const [consents, setConsents] = useState<ConsentRecord[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -339,9 +348,35 @@ export default function AdminPage() {
       body: JSON.stringify(settings),
     });
     if (res.ok) {
+      setSettings(await res.json());
       setShowSettings(false);
-      showToast('병원 정보가 저장되었습니다.');
+      setShowIdleModal(false);
+      showToast('설정이 저장되었습니다.');
     }
+  };
+
+  const handleIdleImageUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      // 토스 프론트용으로 적당한 해상도(최대 1080px)로 가볍게 압축
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1080;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          setSettings((prev) => ({ ...prev, idle_image: dataUrl }));
+        }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
   };
 
   const openAddressSearch = () => {
@@ -502,6 +537,14 @@ export default function AdminPage() {
             <ExternalLink className="w-4 h-4" />
             키오스크 화면 미리보기
           </Link>
+          <button
+            type="button"
+            onClick={() => setShowIdleModal(true)}
+            className="text-sm px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center gap-1.5 font-medium"
+          >
+            <Monitor className="w-4 h-4" />
+            대기 화면 설정
+          </button>
           <button
             type="button"
             onClick={() => setShowSettings(!showSettings)}
@@ -1352,6 +1395,209 @@ export default function AdminPage() {
           </div>
         </div>
       </main>
+      )}
+
+      {/* 대기 화면 (화면보호기) 설정 모달 */}
+      {showIdleModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-3xl max-h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Monitor className="w-5 h-5 text-blue-600" />
+                토스 프론트 대기 화면 설정
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowIdleModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* 좌측: 설정 폼 */}
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    메인 제목
+                  </label>
+                  <input
+                    placeholder={settings.hospital_name || '오늘봄동물병원'}
+                    value={settings.idle_title || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, idle_title: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    안내 문구
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="잠시만 기다려 주시면 진료 안내를 도와드리겠습니다."
+                    value={settings.idle_subtitle || ''}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        idle_subtitle: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                    배경 테마
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'blue', label: '딥블루', cls: 'from-slate-800 to-indigo-900 text-white' },
+                        { id: 'emerald', label: '에메랄드', cls: 'from-emerald-700 to-teal-900 text-white' },
+                        { id: 'dark', label: '다크 슬레이트', cls: 'from-zinc-900 to-slate-900 text-white' },
+                        { id: 'warm', label: '따뜻한 크림', cls: 'from-amber-50 to-orange-100 text-slate-900' },
+                      ] as { id: IdleTheme; label: string; cls: string }[]
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() =>
+                          setSettings({ ...settings, idle_theme: t.id })
+                        }
+                        className={`py-2.5 px-3 rounded-xl text-xs font-bold bg-gradient-to-br ${t.cls} border-2 transition-all ${
+                          (settings.idle_theme || 'blue') === t.id
+                            ? 'border-blue-500 ring-2 ring-blue-300'
+                            : 'border-transparent opacity-80'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={(settings.idle_show_clock ?? 1) === 1}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        idle_show_clock: e.target.checked ? 1 : 0,
+                      })
+                    }
+                    className="w-4 h-4 accent-blue-600"
+                  />
+                  <span className="text-sm font-semibold text-slate-800">
+                    현재 날짜 · 시간 시계 표시
+                  </span>
+                </label>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-600">
+                      배경 이미지
+                    </label>
+                    {settings.idle_image && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings({ ...settings, idle_image: '' })
+                        }
+                        className="text-xs text-rose-600 font-semibold hover:underline"
+                      >
+                        이미지 제거
+                      </button>
+                    )}
+                  </div>
+                  <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-blue-400 bg-slate-50 cursor-pointer text-xs font-semibold text-slate-600">
+                    <Upload className="w-4 h-4" />
+                    병원 로고 또는 배경 사진 선택
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleIdleImageUpload(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* 우측: 실시간 미리보기 */}
+              <div className="flex flex-col space-y-2">
+                <span className="text-xs font-semibold text-slate-500">
+                  미리보기
+                </span>
+                <div
+                  style={
+                    settings.idle_image
+                      ? {
+                          backgroundImage: `url(${settings.idle_image})`,
+                          backgroundSize: 'cover',
+                          backgroundPosition: 'center',
+                        }
+                      : undefined
+                  }
+                  className={`relative flex-1 min-h-[300px] rounded-2xl overflow-hidden flex flex-col items-center justify-center p-6 text-center shadow-inner ${
+                    !settings.idle_image
+                      ? settings.idle_theme === 'emerald'
+                        ? 'bg-gradient-to-br from-emerald-700 to-teal-900 text-white'
+                        : settings.idle_theme === 'dark'
+                          ? 'bg-gradient-to-br from-zinc-900 to-slate-900 text-white'
+                          : settings.idle_theme === 'warm'
+                            ? 'bg-gradient-to-br from-amber-50 to-orange-100 text-slate-900'
+                            : 'bg-gradient-to-br from-slate-800 via-blue-900 to-indigo-900 text-white'
+                      : 'text-white'
+                  }`}
+                >
+                  {settings.idle_image && (
+                    <div className="absolute inset-0 bg-slate-900/55" />
+                  )}
+                  <div className="relative z-10 space-y-3">
+                    {(settings.idle_show_clock ?? 1) === 1 && (
+                      <div className="text-3xl font-extrabold tracking-tight opacity-95">
+                        12:30
+                      </div>
+                    )}
+                    <div className="text-lg font-extrabold">
+                      {settings.idle_title?.trim() || settings.hospital_name}
+                    </div>
+                    <p className="text-xs opacity-80 whitespace-pre-line">
+                      {settings.idle_subtitle ||
+                        '수의사가 안내 화면을 전송하면 자동으로 열립니다.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowIdleModal(false)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-sm font-semibold"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={saveSettings}
+                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold"
+              >
+                저장 및 즉시 적용
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 단말기 전송 최종 확인 모달 */}

@@ -36,7 +36,12 @@ function initDb(): DatabaseSync {
       vet_name TEXT NOT NULL DEFAULT '김수의',
       vet_license TEXT NOT NULL DEFAULT '제 00000 호',
       gemini_api_key TEXT NOT NULL DEFAULT '',
-      qr_base_url TEXT NOT NULL DEFAULT ''
+      qr_base_url TEXT NOT NULL DEFAULT '',
+      idle_title TEXT NOT NULL DEFAULT '',
+      idle_subtitle TEXT NOT NULL DEFAULT '수의사가 안내 화면을 전송하면 자동으로 열립니다.',
+      idle_theme TEXT NOT NULL DEFAULT 'blue',
+      idle_image TEXT NOT NULL DEFAULT '',
+      idle_show_clock INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS kiosk_state (
@@ -148,6 +153,19 @@ function initDb(): DatabaseSync {
   } catch {
     // 이미 존재하는 컬럼
   }
+  for (const colSql of [
+    `ALTER TABLE hospital_settings ADD COLUMN idle_title TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE hospital_settings ADD COLUMN idle_subtitle TEXT NOT NULL DEFAULT '수의사가 안내 화면을 전송하면 자동으로 열립니다.';`,
+    `ALTER TABLE hospital_settings ADD COLUMN idle_theme TEXT NOT NULL DEFAULT 'blue';`,
+    `ALTER TABLE hospital_settings ADD COLUMN idle_image TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE hospital_settings ADD COLUMN idle_show_clock INTEGER NOT NULL DEFAULT 1;`,
+  ]) {
+    try {
+      db.exec(colSql);
+    } catch {
+      // 이미 존재하는 컬럼
+    }
+  }
 
   // 기본 추가 진료비 칩 시드
   const chipCount = db
@@ -257,26 +275,65 @@ export function getHospitalSettings(): HospitalSettings {
 }
 
 export function updateHospitalSettings(
-  hospital_name: string,
-  vet_name: string,
-  vet_license: string,
-  gemini_api_key?: string,
-  qr_base_url?: string
+  patch: Partial<HospitalSettings>
 ): HospitalSettings {
   const db = getDb();
-  const current = getHospitalSettings();
-  const nextKey =
-    typeof gemini_api_key === 'string'
-      ? gemini_api_key.trim()
-      : current.gemini_api_key || '';
-  const nextQrUrl =
-    typeof qr_base_url === 'string'
-      ? qr_base_url.trim().replace(/\/+$/, '')
-      : current.qr_base_url || '';
+  const cur = getHospitalSettings();
+
+  const hospital_name =
+    typeof patch.hospital_name === 'string'
+      ? patch.hospital_name
+      : cur.hospital_name;
+  const vet_name =
+    typeof patch.vet_name === 'string' ? patch.vet_name : cur.vet_name;
+  const vet_license =
+    typeof patch.vet_license === 'string' ? patch.vet_license : cur.vet_license;
+  const gemini_api_key =
+    typeof patch.gemini_api_key === 'string'
+      ? patch.gemini_api_key.trim()
+      : cur.gemini_api_key || '';
+  const qr_base_url =
+    typeof patch.qr_base_url === 'string'
+      ? patch.qr_base_url.trim().replace(/\/+$/, '')
+      : cur.qr_base_url || '';
+  const idle_title =
+    typeof patch.idle_title === 'string'
+      ? patch.idle_title
+      : cur.idle_title || '';
+  const idle_subtitle =
+    typeof patch.idle_subtitle === 'string'
+      ? patch.idle_subtitle
+      : cur.idle_subtitle || '';
+  const idle_theme =
+    typeof patch.idle_theme === 'string'
+      ? patch.idle_theme
+      : cur.idle_theme || 'blue';
+  const idle_image =
+    typeof patch.idle_image === 'string'
+      ? patch.idle_image
+      : cur.idle_image || '';
+  const idle_show_clock =
+    typeof patch.idle_show_clock === 'number'
+      ? patch.idle_show_clock
+      : cur.idle_show_clock ?? 1;
 
   db.prepare(
-    `UPDATE hospital_settings SET hospital_name = ?, vet_name = ?, vet_license = ?, gemini_api_key = ?, qr_base_url = ? WHERE id = 1`
-  ).run(hospital_name, vet_name, vet_license, nextKey, nextQrUrl);
+    `UPDATE hospital_settings
+     SET hospital_name = ?, vet_name = ?, vet_license = ?, gemini_api_key = ?, qr_base_url = ?,
+         idle_title = ?, idle_subtitle = ?, idle_theme = ?, idle_image = ?, idle_show_clock = ?
+     WHERE id = 1`
+  ).run(
+    hospital_name,
+    vet_name,
+    vet_license,
+    gemini_api_key,
+    qr_base_url,
+    idle_title,
+    idle_subtitle,
+    idle_theme,
+    idle_image,
+    idle_show_clock
+  );
   return getHospitalSettings();
 }
 
