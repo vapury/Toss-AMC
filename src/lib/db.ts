@@ -11,12 +11,16 @@ import type {
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 export const PDF_DIR = process.env.PDF_DIR || path.join(DATA_DIR, 'pdfs');
+export const INBOX_DIR = process.env.INBOX_DIR || path.join(DATA_DIR, 'inbox');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 if (!fs.existsSync(PDF_DIR)) {
   fs.mkdirSync(PDF_DIR, { recursive: true });
+}
+if (!fs.existsSync(INBOX_DIR)) {
+  fs.mkdirSync(INBOX_DIR, { recursive: true });
 }
 
 const DB_PATH = path.join(DATA_DIR, 'consent.db');

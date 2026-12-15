@@ -51,9 +51,17 @@ interface UploadedFile {
   dataUrl: string;
 }
 
+export interface ExternalBloodPayload {
+  seq: number;
+  patient: ExtractedPatientInfo | null;
+  items: BloodTestItem[];
+  summary: string;
+}
+
 interface Props {
   defaultPetName?: string;
   defaultPetBreed?: string;
+  externalBlood?: ExternalBloodPayload | null;
   onToast: (msg: string) => void;
   onApplyPatientToConsent?: (patient: ExtractedPatientInfo) => void;
 }
@@ -61,6 +69,7 @@ interface Props {
 export default function BloodReportAdmin({
   defaultPetName = '',
   defaultPetBreed = '',
+  externalBlood = null,
   onToast,
   onApplyPatientToConsent,
 }: Props) {
@@ -124,6 +133,36 @@ export default function BloodReportAdmin({
       window.removeEventListener('resize', recalc);
     };
   }, [activeReport, kioskViewport, mirrorExpanded]);
+
+  const lastExternalSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!externalBlood || externalBlood.seq === lastExternalSeqRef.current) {
+      return;
+    }
+    lastExternalSeqRef.current = externalBlood.seq;
+    if (externalBlood.patient) {
+      setExtractedPatient(externalBlood.patient);
+      if (externalBlood.patient.pet_name) {
+        setPetName(externalBlood.patient.pet_name);
+      }
+      if (externalBlood.patient.pet_breed) {
+        setPetBreed(externalBlood.patient.pet_breed);
+      }
+      if (
+        externalBlood.patient.test_date &&
+        /^\d{4}-\d{2}-\d{2}$/.test(externalBlood.patient.test_date)
+      ) {
+        setTestDate(externalBlood.patient.test_date);
+      }
+    }
+    if (externalBlood.items.length > 0) {
+      setItems(externalBlood.items);
+    }
+    if (externalBlood.summary) {
+      setVetComment(externalBlood.summary);
+    }
+  }, [externalBlood]);
 
   useEffect(() => {
     if (defaultPetName && !petName) setPetName(defaultPetName);

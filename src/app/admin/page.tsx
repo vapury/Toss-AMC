@@ -25,6 +25,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import type {
+  BloodTestItem,
   ConsentRecord,
   HospitalSettings,
   IdleTheme,
@@ -32,6 +33,7 @@ import type {
 } from '@/lib/types';
 import { searchBreeds } from '@/lib/breeds';
 import BloodReportAdmin, {
+  type ExternalBloodPayload,
   type ExtractedPatientInfo,
 } from '@/components/BloodReportAdmin';
 
@@ -105,6 +107,16 @@ export default function AdminPage() {
   const [showSendConfirm, setShowSendConfirm] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // NAS inbox 폴더 새 차트 파일 감지 상태
+  const [inboxFile, setInboxFile] = useState<{
+    name: string;
+    size: number;
+    mtimeMs: number;
+  } | null>(null);
+  const [inboxBusy, setInboxBusy] = useState(false);
+  const [externalBlood, setExternalBlood] =
+    useState<ExternalBloodPayload | null>(null);
+
   // 템플릿 관리 모달 상태
   const [showTplModal, setShowTplModal] = useState(false);
   const [editingTplId, setEditingTplId] = useState<number | null>(null);
@@ -177,7 +189,30 @@ export default function AdminPage() {
         .then(setConsents)
         .catch(() => {});
     };
-    return () => es.close();
+
+    // NAS inbox 폴더 새 PDF 파일 2.5초마다 감지
+    const checkInbox = () => {
+      fetch('/api/inbox', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const latest = data?.files?.[0] || null;
+          setInboxFile((prev) => {
+            if (!latest) return null;
+            if (prev && prev.name === latest.name && prev.mtimeMs === latest.mtimeMs) {
+              return prev;
+            }
+            return latest;
+          });
+        })
+        .catch(() => {});
+    };
+    checkInbox();
+    const inboxTimer = setInterval(checkInbox, 2500);
+
+    return () => {
+      es.close();
+      clearInterval(inboxTimer);
+    };
   }, []);
 
   const showToast = (msg: string) => {
@@ -514,6 +549,66 @@ export default function AdminPage() {
     reader.readAsDataURL(file);
   };
 
+  const handleInboxAction = async (action: 'apply' | 'delete') => {
+    if (!inboxFile) return;
+    setInboxBusy(true);
+    try {
+      const res = await fetch('/api/inbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: inboxFile.name, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || '파일 처리에 실패했습니다.');
+        return;
+      }
+
+      setInboxFile(null);
+
+      if (action === 'delete') {
+        showToast('감지된 파일을 삭제했습니다.');
+        return;
+      }
+
+      const patient: ExtractedPatientInfo | null = data.patient || null;
+      const items: BloodTestItem[] = Array.isArray(data.items) ? data.items : [];
+      const summary: string = data.summary || '';
+
+      const hasPatient = Boolean(patient?.owner_name || patient?.pet_name);
+      if (hasPatient && patient) {
+        applyExtractedPatient(patient);
+      }
+
+      if (items.length > 0) {
+        setExternalBlood((prev) => ({
+          seq: (prev?.seq || 0) + 1,
+          patient,
+          items,
+          summary,
+        }));
+      }
+
+      if (hasPatient && items.length > 0) {
+        showToast(
+          `${patient?.pet_name || '환자'} 자동 입력 완료 (동의서 + 혈액검사 ${items.length}항목) · 원본 파일 삭제됨`
+        );
+      } else if (hasPatient) {
+        showToast(
+          `${patient?.pet_name || '환자'} 보호자·동물 정보 자동 입력 완료 · 원본 파일 삭제됨`
+        );
+      } else if (items.length > 0) {
+        showToast(
+          `혈액검사 ${items.length}항목 자동 입력 완료 · 원본 파일 삭제됨`
+        );
+      } else {
+        showToast('파일을 처리하고 삭제했습니다.');
+      }
+    } finally {
+      setInboxBusy(false);
+    }
+  };
+
   const handleResetKiosk = async () => {
     const res = await fetch('/api/kiosk/reset', { method: 'POST' });
     if (res.ok) {
@@ -647,6 +742,56 @@ export default function AdminPage() {
         </div>
       )}
 
+      {/* NAS inbox 새 차트 PDF 감지 확인 팝업 */}
+      {inboxFile && (
+        <div className="fixed bottom-6 left-6 z-50 w-full max-w-sm bg-white rounded-2xl border-2 border-indigo-500 shadow-2xl p-4 space-y-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-extrabold text-slate-900">
+                새 차트 파일이 감지되었습니다
+              </div>
+              <div className="text-xs font-semibold text-indigo-700 truncate mt-0.5">
+                {inboxFile.name}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                자동 입력할까요? 완료 후 원본 파일은 자동 삭제됩니다.
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={inboxBusy}
+              onClick={() => handleInboxAction('apply')}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              {inboxBusy ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  분석 중...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  자동 입력하기
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={inboxBusy}
+              onClick={() => handleInboxAction('delete')}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs font-bold"
+            >
+              무시 · 삭제
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 병원 설정 패널 */}
       {showSettings && (
         <div className="max-w-7xl mx-auto px-6 pt-4">
@@ -715,6 +860,7 @@ export default function AdminPage() {
         <BloodReportAdmin
           defaultPetName={form.pet_name}
           defaultPetBreed={form.pet_breed}
+          externalBlood={externalBlood}
           onToast={showToast}
           onApplyPatientToConsent={(p: ExtractedPatientInfo) => {
             applyExtractedPatient(p);
