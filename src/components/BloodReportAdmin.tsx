@@ -130,29 +130,10 @@ export default function BloodReportAdmin({
     if (defaultPetBreed && !petBreed) setPetBreed(defaultPetBreed);
   }, [defaultPetName, defaultPetBreed]);
 
-  // Ctrl+V 클립보드 이미지 붙여넣기 지원
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const clipItems = e.clipboardData?.items;
-      if (!clipItems) return;
-      for (const item of Array.from(clipItems)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) appendFiles([file]);
-          break;
-        }
-      }
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, []);
-
   const appendFiles = (incoming: File[]) => {
-    const valid = incoming.filter(
-      (f) => f.type === 'application/pdf' || f.type.startsWith('image/')
-    );
+    const valid = incoming.filter((f) => f.type === 'application/pdf');
     if (valid.length === 0) {
-      onToast('PDF 또는 이미지 파일만 업로드할 수 있습니다.');
+      onToast('차트 PDF 파일만 업로드할 수 있습니다.');
       return;
     }
     valid.forEach((file) => {
@@ -163,7 +144,7 @@ export default function BloodReportAdmin({
           setFiles((prev) => [
             ...prev,
             {
-              name: file.name || '캡처 이미지',
+              name: file.name || '차트.pdf',
               mimeType: file.type,
               dataUrl,
             },
@@ -172,7 +153,7 @@ export default function BloodReportAdmin({
       };
       reader.readAsDataURL(file);
     });
-    onToast(`파일 ${valid.length}개를 추가했습니다.`);
+    onToast(`차트 PDF ${valid.length}개를 추가했습니다.`);
   };
 
   const handleAnalyze = async () => {
@@ -395,7 +376,7 @@ export default function BloodReportAdmin({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-slate-600">
-              차트 PDF 또는 검사지 이미지 ({files.length}개)
+              차트 PDF ({files.length}개)
             </label>
             {files.length > 0 && (
               <button
@@ -419,7 +400,7 @@ export default function BloodReportAdmin({
           >
             <input
               type="file"
-              accept="application/pdf,image/*"
+              accept="application/pdf"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -474,10 +455,10 @@ export default function BloodReportAdmin({
               <div className="py-6 space-y-2 text-slate-500">
                 <Upload className="w-8 h-8 mx-auto text-slate-400" />
                 <div className="text-sm font-semibold text-slate-700">
-                  차트 PDF 드래그·클릭 업로드 또는 Ctrl + V 이미지 붙여넣기
+                  차트 PDF를 여기에 드래그하거나 클릭하여 업로드
                 </div>
                 <div className="text-xs text-slate-400">
-                  PDF 1개만 올리면 CBC·Chemistry·환자·보호자 정보까지 자동 추출됩니다
+                  PDF 1개만 올리면 CBC·Chemistry·환자·보호자 정보까지 즉시 자동 추출됩니다
                 </div>
               </div>
             )}

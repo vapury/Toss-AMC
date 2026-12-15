@@ -167,6 +167,13 @@ function initDb(): DatabaseSync {
     }
   }
 
+  // 기존 저장된 Gemini API 키가 있으면 보안상 비움
+  try {
+    db.exec(`UPDATE hospital_settings SET gemini_api_key = '' WHERE id = 1;`);
+  } catch {
+    // 컬럼 없음
+  }
+
   // 기본 추가 진료비 칩 시드
   const chipCount = db
     .prepare('SELECT COUNT(*) as cnt FROM cost_chips')
@@ -269,9 +276,14 @@ export function getDb(): DatabaseSync {
 
 export function getHospitalSettings(): HospitalSettings {
   const db = getDb();
-  return db
-    .prepare('SELECT * FROM hospital_settings WHERE id = 1')
+  const row = db
+    .prepare(
+      `SELECT id, hospital_name, vet_name, vet_license, qr_base_url,
+              idle_title, idle_subtitle, idle_theme, idle_image, idle_show_clock
+       FROM hospital_settings WHERE id = 1`
+    )
     .get() as unknown as HospitalSettings;
+  return row;
 }
 
 export function updateHospitalSettings(
@@ -288,10 +300,6 @@ export function updateHospitalSettings(
     typeof patch.vet_name === 'string' ? patch.vet_name : cur.vet_name;
   const vet_license =
     typeof patch.vet_license === 'string' ? patch.vet_license : cur.vet_license;
-  const gemini_api_key =
-    typeof patch.gemini_api_key === 'string'
-      ? patch.gemini_api_key.trim()
-      : cur.gemini_api_key || '';
   const qr_base_url =
     typeof patch.qr_base_url === 'string'
       ? patch.qr_base_url.trim().replace(/\/+$/, '')
@@ -319,14 +327,13 @@ export function updateHospitalSettings(
 
   db.prepare(
     `UPDATE hospital_settings
-     SET hospital_name = ?, vet_name = ?, vet_license = ?, gemini_api_key = ?, qr_base_url = ?,
+     SET hospital_name = ?, vet_name = ?, vet_license = ?, qr_base_url = ?,
          idle_title = ?, idle_subtitle = ?, idle_theme = ?, idle_image = ?, idle_show_clock = ?
      WHERE id = 1`
   ).run(
     hospital_name,
     vet_name,
     vet_license,
-    gemini_api_key,
     qr_base_url,
     idle_title,
     idle_subtitle,

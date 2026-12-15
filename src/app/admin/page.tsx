@@ -89,7 +89,6 @@ export default function AdminPage() {
     hospital_name: '우리동물병원',
     vet_name: '김수의',
     vet_license: '제 12345 호',
-    gemini_api_key: '',
     qr_base_url: '',
     idle_title: '',
     idle_subtitle: '수의사가 안내 화면을 전송하면 자동으로 열립니다.',
@@ -485,8 +484,8 @@ export default function AdminPage() {
   };
 
   const handleParseConsentChartFile = (file: File) => {
-    if (file.type !== 'application/pdf' && !file.type.startsWith('image/')) {
-      showToast('PDF 또는 이미지 파일만 지원합니다.');
+    if (file.type !== 'application/pdf') {
+      showToast('차트 PDF 파일만 업로드할 수 있습니다.');
       return;
     }
     const reader = new FileReader();
@@ -514,24 +513,6 @@ export default function AdminPage() {
     };
     reader.readAsDataURL(file);
   };
-
-  // 수술 동의서 탭에서 Ctrl+V 이미지 붙여넣기 시 즉시 보호자·동물 정보 자동 입력
-  useEffect(() => {
-    if (activeTab !== 'consent') return;
-    const onPaste = (e: ClipboardEvent) => {
-      const clipItems = e.clipboardData?.items;
-      if (!clipItems) return;
-      for (const item of Array.from(clipItems)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) handleParseConsentChartFile(file);
-          break;
-        }
-      }
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, [activeTab]);
 
   const handleResetKiosk = async () => {
     const res = await fetch('/api/kiosk/reset', { method: 'POST' });
@@ -706,20 +687,6 @@ export default function AdminPage() {
                 className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm"
               />
             </div>
-            <div className="flex-1 min-w-[200px]">
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Gemini API 키
-              </label>
-              <input
-                type="password"
-                placeholder="AIza..."
-                value={settings.gemini_api_key || ''}
-                onChange={(e) =>
-                  setSettings({ ...settings, gemini_api_key: e.target.value })
-                }
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm"
-              />
-            </div>
             <div className="flex-1 min-w-[220px]">
               <label className="block text-xs font-medium text-slate-600 mb-1">
                 QR 접속 주소
@@ -774,7 +741,7 @@ export default function AdminPage() {
           >
             <input
               type="file"
-              accept="application/pdf,image/*"
+              accept="application/pdf"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -790,8 +757,8 @@ export default function AdminPage() {
               )}
               <div className="text-xs sm:text-sm font-bold">
                 {parsingChart
-                  ? '차트에서 보호자·동물 정보를 추출하고 있습니다...'
-                  : '차트 PDF 드래그 · 클릭 또는 Ctrl + V 붙여넣기로 자동 입력'}
+                  ? '차트 PDF에서 보호자·동물 정보를 추출하고 있습니다...'
+                  : '차트 PDF 드래그 또는 클릭하여 보호자·동물 정보 자동 입력'}
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold shrink-0">

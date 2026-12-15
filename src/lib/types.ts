@@ -5,7 +5,6 @@ export interface HospitalSettings {
   hospital_name: string;
   vet_name: string;
   vet_license: string;
-  gemini_api_key?: string;
   qr_base_url?: string;
   idle_title?: string;
   idle_subtitle?: string;
