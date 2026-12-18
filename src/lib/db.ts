@@ -469,11 +469,22 @@ export interface KioskViewport {
   height: number;
 }
 
+const DEFAULT_KIOSK_VIEWPORT: KioskViewport = { width: 480, height: 800 };
+
+function isDesktopWideViewport(w: number, h: number): boolean {
+  return w > 900 && w > h;
+}
+
 export function setKioskViewport(width: number, height: number): KioskViewport {
+  const w = Math.round(width);
+  const h = Math.round(height);
+  if (isDesktopWideViewport(w, h)) {
+    return getKioskViewport();
+  }
   const db = getDb();
   const safe: KioskViewport = {
-    width: Math.max(320, Math.min(2000, Math.round(width))),
-    height: Math.max(400, Math.min(2000, Math.round(height))),
+    width: Math.max(320, Math.min(900, w)),
+    height: Math.max(400, Math.min(1600, h)),
   };
   db.prepare(
     `INSERT INTO kiosk_state (key, value) VALUES ('kiosk_viewport', ?)
@@ -487,11 +498,19 @@ export function getKioskViewport(): KioskViewport {
   const row = db
     .prepare(`SELECT value FROM kiosk_state WHERE key = 'kiosk_viewport'`)
     .get() as { value?: string } | undefined;
-  if (!row?.value) return { width: 480, height: 800 };
+  if (!row?.value) return DEFAULT_KIOSK_VIEWPORT;
   try {
-    return JSON.parse(row.value) as KioskViewport;
+    const parsed = JSON.parse(row.value) as KioskViewport;
+    if (
+      !parsed?.width ||
+      !parsed?.height ||
+      isDesktopWideViewport(parsed.width, parsed.height)
+    ) {
+      return DEFAULT_KIOSK_VIEWPORT;
+    }
+    return parsed;
   } catch {
-    return { width: 480, height: 800 };
+    return DEFAULT_KIOSK_VIEWPORT;
   }
 }
 

@@ -236,19 +236,25 @@ export default function KioskPage() {
   };
 
   useEffect(() => {
-    const isMirror =
-      new URLSearchParams(window.location.search).get('mirror') === '1';
+    const params = new URLSearchParams(window.location.search);
+    const isMirror = params.get('mirror') === '1';
+    const isPreview = params.get('preview') === '1';
     setMirrorMode(isMirror);
 
-    // 실제 토스 프론트 단말기인 경우 자신의 실해상도를 서버에 보고 (1:1 미러링용)
+    // 실제 토스 프론트 단말기인 경우에만 실해상도를 서버에 보고 (PC 미리보기/와이드 데스크톱 오염 방지)
     if (!isMirror) {
       const reportViewport = () => {
+        if (isPreview) return;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        // PC 와이드 브라우저 창(가로 > 900 & 가로 > 세로)은 토스 프론트 실기가 아니므로 무시
+        if (w > 900 && w > h) return;
         fetch('/api/kiosk/viewport', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            width: window.innerWidth,
-            height: window.innerHeight,
+            width: w,
+            height: h,
           }),
         }).catch(() => {});
       };

@@ -719,7 +719,7 @@ export default function AdminPage() {
         </div>
         <div className="flex items-center gap-3">
           <Link
-            href="/kiosk"
+            href="/kiosk?preview=1"
             target="_blank"
             className="text-sm px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center gap-1.5 text-slate-700"
           >
