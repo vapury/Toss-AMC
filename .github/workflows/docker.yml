@@ -27,6 +27,10 @@ jobs:
         id: meta
         run: |
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:latest" >> $GITHUB_OUTPUT
+          BASE_VER=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          PATCH=$((GITHUB_RUN_NUMBER - 15))
+          if [ "$PATCH" -lt 1 ]; then PATCH=$GITHUB_RUN_NUMBER; fi
+          echo "APP_VERSION=v${BASE_VER}.${PATCH}" >> $GITHUB_OUTPUT
           echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
           echo "BUILD_TIME=$(TZ=Asia/Seoul date '+%m/%d %H:%M')" >> $GITHUB_OUTPUT
 
@@ -37,6 +41,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.IMAGE }}
           build-args: |
+            APP_VERSION=${{ steps.meta.outputs.APP_VERSION }}
             APP_BUILD_SHA=${{ steps.meta.outputs.SHORT_SHA }}
             APP_BUILD_TIME=${{ steps.meta.outputs.BUILD_TIME }}
           labels: |

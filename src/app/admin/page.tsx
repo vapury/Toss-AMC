@@ -674,10 +674,10 @@ export default function AdminPage() {
             {settings.hospital_name}
           </Link>
           <span
-            title={`빌드: ${process.env.NEXT_PUBLIC_BUILD_SHA || 'dev'} (${process.env.NEXT_PUBLIC_BUILD_TIME || 'local'})`}
-            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-mono font-semibold text-slate-500"
+            title={`버전: ${process.env.NEXT_PUBLIC_APP_VERSION || 'v1.0.0-dev'} · 커밋: ${process.env.NEXT_PUBLIC_BUILD_SHA || 'dev'} (${process.env.NEXT_PUBLIC_BUILD_TIME || 'local'})`}
+            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-mono font-semibold text-slate-600"
           >
-            {process.env.NEXT_PUBLIC_BUILD_SHA || 'dev'}
+            {process.env.NEXT_PUBLIC_APP_VERSION || 'v1.0.0-dev'}
             {process.env.NEXT_PUBLIC_BUILD_TIME
               ? ` · ${process.env.NEXT_PUBLIC_BUILD_TIME}`
               : ''}
