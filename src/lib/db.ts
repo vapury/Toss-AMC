@@ -428,7 +428,7 @@ export function getActiveSentBloodReport(): BloodReportRecord | undefined {
 export interface BloodFocusState {
   reportId: string;
   itemCode: string | null;
-  panelFilter: 'all' | 'CBC' | 'Chemistry' | 'abnormal';
+  panelFilter: 'all' | 'CBC' | 'Chemistry' | 'abnormal' | 'trend';
   subCategory: string | null;
   showQr: boolean;
   scrollTop: number | null;
@@ -439,7 +439,7 @@ export interface BloodFocusState {
 export function setBloodFocusState(
   reportId: string,
   itemCode: string | null,
-  panelFilter: 'all' | 'CBC' | 'Chemistry' | 'abnormal' = 'all',
+  panelFilter: 'all' | 'CBC' | 'Chemistry' | 'abnormal' | 'trend' = 'all',
   scrollRatio: number | null = null,
   scrollTop: number | null = null,
   subCategory: string | null = null,

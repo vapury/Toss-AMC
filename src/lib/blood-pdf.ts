@@ -26,6 +26,44 @@ function truncateText(text: string, maxLen: number): string {
   return s.slice(0, maxLen - 1) + '…';
 }
 
+function formatShortDate(date: string): string {
+  const ymd = (date || '').slice(0, 10);
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}/${m[3]}` : ymd;
+}
+
+function truncateToWidth(
+  text: string,
+  maxWidth: number,
+  font: PDFFont,
+  size: number
+): string {
+  const s = (text || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  let width = 0;
+  try {
+    width = font.widthOfTextAtSize(s, size);
+  } catch {
+    return truncateText(s, 80);
+  }
+  if (width <= maxWidth) return s;
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = s.slice(0, mid).replace(/\s+$/, '') + '…';
+    let cw = 0;
+    try {
+      cw = font.widthOfTextAtSize(candidate, size);
+    } catch {
+      cw = candidate.length * size * 0.5;
+    }
+    if (cw <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return s.slice(0, lo).replace(/\s+$/, '') + '…';
+}
+
 function wrapLines(text: string, maxChars: number): string[] {
   const out: string[] = [];
   for (const raw of (text || '').split('\n')) {
@@ -118,20 +156,48 @@ export async function generateBloodReportPdfBytes(
   y -= 18;
 
   // 요약 바
+  const reportHistoryDates = Array.from(
+    new Set(
+      report.items
+        .flatMap((i) => (i.history ?? []).map((p) => p.date))
+        .filter(Boolean)
+    )
+  ).sort();
+  const hasMultipleDates = reportHistoryDates.length >= 2;
+  const summaryLines = hasMultipleDates
+    ? [
+        `검사 기간: ${reportHistoryDates[0]} ~ ${
+          reportHistoryDates[reportHistoryDates.length - 1]
+        } (${reportHistoryDates.length}회)   |   최근 검사일: ${
+          report.test_date
+        }   |   담당 수의사: ${report.vet_name || '-'}`,
+        `전체 ${report.items.length}항목 (정상 ${normalCount} / 주의 ${abnormalCount})`,
+      ]
+    : [
+        `검사 일자: ${report.test_date}   |   담당 수의사: ${
+          report.vet_name || '-'
+        }   |   전체 ${report.items.length}항목 (정상 ${normalCount} / 주의 ${abnormalCount})`,
+      ];
+  const summaryBarH = summaryLines.length > 1 ? 36 : 24;
   page.drawRectangle({
     x: margin,
-    y: y - 22,
+    y: y - summaryBarH + 2,
     width: contentW,
-    height: 24,
+    height: summaryBarH,
     color: headerBg,
     borderColor: lineGray,
     borderWidth: 0.6,
   });
-  page.drawText(
-    `검사 일자: ${report.test_date}   |   담당 수의사: ${report.vet_name || '-'}   |   전체 ${report.items.length}항목 (정상 ${normalCount} / 주의 ${abnormalCount})`,
-    { x: margin + 10, y: y - 14, size: 9, font, color: black }
-  );
-  y -= 32;
+  summaryLines.forEach((lineText, lineIdx) => {
+    page.drawText(lineText, {
+      x: margin + 10,
+      y: y - (summaryLines.length > 1 ? 14 + lineIdx * 13 : 14),
+      size: summaryLines.length > 1 ? 8.5 : 9,
+      font,
+      color: black,
+    });
+  });
+  y -= summaryBarH + 8;
 
   // 수의사 종합 소견
   if (report.vet_comment?.trim()) {
@@ -261,8 +327,8 @@ export async function generateBloodReportPdfBytes(
     });
 
     for (const [catName, catItems] of orderedCats) {
-      // 카테고리 제목 + 테이블 헤더 + 최소 1행 공간 확보
-      ensureSpace(54);
+      // 카테고리 제목 + 테이블 헤더 + 최소 1행(추이 포함 28px) 공간 확보
+      ensureSpace(64);
 
       const catAbn = catItems.filter((i) => i.status !== 'normal').length;
 
@@ -295,7 +361,9 @@ export async function generateBloodReportPdfBytes(
       drawTableHeader();
 
       for (const item of catItems) {
-        const rowH = 18;
+        const historyPoints =
+          item.history && item.history.length >= 2 ? item.history : null;
+        const rowH = historyPoints ? 28 : 18;
         if (y - rowH < 42) {
           addNewPage();
           page.drawText(`${catName} (계속)`, {
@@ -335,42 +403,62 @@ export async function generateBloodReportPdfBytes(
         const statStr = isHigh ? '높음 ▲' : isLow ? '낮음 ▼' : '정상';
         const statColor = isHigh ? red : isLow ? amber : green;
         const descStr = truncateText(item.description || '-', 28);
+        const mainY = historyPoints ? y - 11.5 : y - 12.5;
 
         page.drawText(nameStr, {
           x: colNameX,
-          y: y - 12.5,
+          y: mainY,
           size: 7.8,
           font,
           color: black,
         });
         page.drawText(valStr, {
           x: colValX,
-          y: y - 12.5,
+          y: mainY,
           size: 8,
           font,
           color: isHigh ? red : isLow ? amber : black,
         });
         page.drawText(refStr, {
           x: colRefX,
-          y: y - 12.5,
+          y: mainY,
           size: 7.5,
           font,
           color: gray,
         });
         page.drawText(statStr, {
           x: colStatX,
-          y: y - 12.5,
+          y: mainY,
           size: 7.8,
           font,
           color: statColor,
         });
         page.drawText(descStr, {
           x: colDescX,
-          y: y - 12.5,
+          y: mainY,
           size: 7.5,
           font,
           color: gray,
         });
+
+        if (historyPoints) {
+          const trendLine = `추이: ${historyPoints
+            .map((p) => `${formatShortDate(p.date)} ${p.value_text}`)
+            .join(' → ')}`;
+          const trendStr = truncateToWidth(
+            trendLine,
+            contentW - 16,
+            font,
+            6.8
+          );
+          page.drawText(trendStr, {
+            x: colNameX,
+            y: y - 23,
+            size: 6.8,
+            font,
+            color: gray,
+          });
+        }
 
         y -= rowH;
       }

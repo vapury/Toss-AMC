@@ -22,7 +22,7 @@ export type KioskEvent =
       type: 'blood_focus';
       reportId: string;
       itemCode: string | null;
-      panelFilter?: 'all' | 'CBC' | 'Chemistry' | 'abnormal';
+      panelFilter?: 'all' | 'CBC' | 'Chemistry' | 'abnormal' | 'trend';
       subCategory?: string | null;
       showQr?: boolean;
       scrollTop?: number | null;

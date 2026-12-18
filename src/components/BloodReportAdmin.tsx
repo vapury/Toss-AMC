@@ -32,6 +32,12 @@ const CATEGORIES = [
 
 const PANELS: ('CBC' | 'Chemistry' | '기타')[] = ['CBC', 'Chemistry', '기타'];
 
+function formatShortDate(date: string): string {
+  const ymd = (date || '').slice(0, 10);
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}/${m[3]}` : ymd;
+}
+
 export interface ExtractedPatientInfo {
   owner_name: string;
   owner_phone: string;
@@ -683,6 +689,42 @@ export default function BloodReportAdmin({
                       className="col-span-5 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
                     />
                   </div>
+
+                  {item.history && item.history.length >= 2 && (
+                    <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-100 text-[11px] leading-snug flex flex-wrap items-center gap-x-1 gap-y-0.5">
+                      <span className="font-bold text-emerald-700">
+                        추이 ({item.history.length}회):
+                      </span>
+                      {item.history.map((p, hIdx) => (
+                        <span
+                          key={`${p.datetime || p.date}-${hIdx}`}
+                          className="inline-flex items-center gap-1"
+                        >
+                          {hIdx > 0 && (
+                            <span className="text-slate-400">→</span>
+                          )}
+                          <span className="inline-flex items-baseline gap-0.5 tabular-nums">
+                            <span className="text-slate-400">
+                              {formatShortDate(p.date)}
+                            </span>
+                            <span
+                              className={
+                                hIdx === item.history!.length - 1
+                                  ? p.status === 'high'
+                                    ? 'font-extrabold text-rose-600'
+                                    : p.status === 'low'
+                                      ? 'font-extrabold text-amber-600'
+                                      : 'font-extrabold text-emerald-700'
+                                  : 'font-semibold text-slate-600'
+                              }
+                            >
+                              {p.value_text}
+                            </span>
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

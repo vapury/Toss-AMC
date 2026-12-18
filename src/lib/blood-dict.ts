@@ -379,6 +379,11 @@ const ALIASES: Record<string, string> = {
   AMMONIA: 'NH3',
   CHOLESTEROL: 'CHOL',
   TRIGLYCERIDES: 'TRIG',
+  'FSAA3.0': 'SAA',
+  FSAA: 'SAA',
+  'F-SAA': 'SAA',
+  CSAA: 'SAA',
+  'C-SAA': 'SAA',
 };
 
 export function lookupBloodDict(rawCode: string): BloodDictEntry | null {

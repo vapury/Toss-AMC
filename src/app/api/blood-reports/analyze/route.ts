@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { parseChartPdf, type ParsedChartPatient } from '@/lib/chart-parser';
-import type { BloodTestItem } from '@/lib/types';
+import type { BloodTestHistoryPoint, BloodTestItem } from '@/lib/types';
 
 export async function POST(request: Request) {
   const body = await request.json();
@@ -27,23 +27,134 @@ export async function POST(request: Request) {
 
   try {
     let mergedPatient: ParsedChartPatient | null = null;
-    const mergedItems: BloodTestItem[] = [];
-    const seen = new Set<string>();
+
+    type ItemAggregate = {
+      item: BloodTestItem;
+      points: Map<string, BloodTestHistoryPoint>;
+      latestKey: string;
+      latestSnapshot: Omit<BloodTestItem, 'history'>;
+    };
+    const aggregates = new Map<string, ItemAggregate>();
+    const orderedCodes: string[] = [];
+    const allDates = new Set<string>();
+
+    const fillPatient = (
+      current: ParsedChartPatient | null,
+      incoming: ParsedChartPatient
+    ): ParsedChartPatient | null => {
+      if (incoming.test_date) allDates.add(incoming.test_date);
+      if (!current) {
+        if (incoming.pet_name || incoming.owner_name || incoming.test_date) {
+          return { ...incoming };
+        }
+        return current;
+      }
+
+      const fillIfEmpty: (keyof ParsedChartPatient)[] = [
+        'owner_name',
+        'owner_phone',
+        'owner_address',
+        'pet_name',
+        'pet_species',
+        'pet_breed',
+        'pet_sex',
+        'pet_birth',
+        'pet_weight',
+      ];
+      for (const key of fillIfEmpty) {
+        if (!current[key] && incoming[key]) {
+          current[key] = incoming[key];
+        }
+      }
+      if (
+        incoming.test_date &&
+        (!current.test_date || incoming.test_date > current.test_date)
+      ) {
+        current.test_date = incoming.test_date;
+      }
+      return current;
+    };
 
     for (const buf of pdfBuffers) {
       const res = await parseChartPdf(buf);
-      if (!mergedPatient && (res.patient.pet_name || res.patient.owner_name)) {
-        mergedPatient = res.patient;
-      }
+      mergedPatient = fillPatient(mergedPatient, res.patient);
+
       for (const it of res.items) {
-        if (seen.has(it.code)) {
-          const idx = mergedItems.findIndex((x) => x.code === it.code);
-          if (idx >= 0) mergedItems[idx] = it;
-        } else {
-          seen.add(it.code);
-          mergedItems.push(it);
+        const originalHistory = it.history;
+        const snapshot: Omit<BloodTestItem, 'history'> = { ...it };
+        delete (snapshot as BloodTestItem).history;
+        delete it.history;
+
+        const points: BloodTestHistoryPoint[] =
+          originalHistory && originalHistory.length >= 1
+            ? originalHistory.map((p) => ({ ...p }))
+            : [
+                {
+                  date: res.patient.test_date,
+                  value: it.value,
+                  value_text: it.value_text,
+                  status: it.status,
+                },
+              ];
+
+        const latestKey = points.reduce((max, p) => {
+          const k = p.datetime || p.date;
+          return k > max ? k : max;
+        }, '');
+
+        for (const p of points) {
+          if (p.date) allDates.add(p.date);
+        }
+
+        let agg = aggregates.get(it.code);
+        if (!agg) {
+          const item: BloodTestItem = { ...snapshot };
+          agg = {
+            item,
+            points: new Map<string, BloodTestHistoryPoint>(),
+            latestKey,
+            latestSnapshot: snapshot,
+          };
+          aggregates.set(it.code, agg);
+          orderedCodes.push(it.code);
+        } else if (latestKey > agg.latestKey) {
+          agg.latestKey = latestKey;
+          agg.latestSnapshot = snapshot;
+          Object.assign(agg.item, snapshot);
+        }
+
+        for (const p of points) {
+          const key = p.datetime || p.date;
+          agg.points.set(key, p);
         }
       }
+    }
+
+    const mergedItems: BloodTestItem[] = [];
+    for (const code of orderedCodes) {
+      const agg = aggregates.get(code);
+      if (!agg) continue;
+      const points = Array.from(agg.points.values()).sort((a, b) =>
+        (a.datetime || a.date).localeCompare(b.datetime || b.date)
+      );
+      const item: BloodTestItem = { ...agg.item };
+      const latest = points[points.length - 1];
+      if (latest) {
+        item.value = latest.value;
+        item.value_text = latest.value_text;
+        item.status = latest.status;
+      }
+      if (points.length >= 2) {
+        item.history = points;
+      } else {
+        delete item.history;
+      }
+      mergedItems.push(item);
+    }
+
+    const latestDate = Array.from(allDates).filter(Boolean).sort().pop() || '';
+    if (mergedPatient) {
+      if (latestDate) mergedPatient.test_date = latestDate;
     }
 
     if (mergedItems.length === 0) {
@@ -54,7 +165,7 @@ export async function POST(request: Request) {
     }
 
     const abnormal = mergedItems.filter((i) => i.status !== 'normal');
-    const summary =
+    const baseSummary =
       abnormal.length === 0
         ? `총 ${mergedItems.length}개 혈액검사 항목이 모두 정상 범위로 확인되었습니다.`
         : `총 ${mergedItems.length}개 항목 중 ${mergedItems.length - abnormal.length}개는 정상이며, ${Array.from(
@@ -62,6 +173,32 @@ export async function POST(request: Request) {
           ).join('·')} 관련 ${abnormal.length}개 항목(${abnormal
             .map((i) => `${i.code}(${i.status === 'high' ? '높음' : '낮음'})`)
             .join(', ')})이 참고 범위를 벗어나 확인이 필요합니다.`;
+
+    const mergedDates = Array.from(allDates).filter(Boolean).sort();
+    const normalizedItems = mergedItems.filter((i) => {
+      const h = i.history;
+      if (!h || h.length < 2) return false;
+      const latest = h[h.length - 1];
+      return (
+        latest.status === 'normal' &&
+        h.slice(0, -1).some((p) => p.status !== 'normal')
+      );
+    });
+    const trendBits: string[] = [];
+    if (mergedDates.length >= 2) {
+      trendBits.push(
+        `검사 기간 ${mergedDates[0]} ~ ${mergedDates[mergedDates.length - 1]} (${mergedDates.length}회 검사)`
+      );
+    }
+    if (normalizedItems.length > 0) {
+      const codes = normalizedItems.map((i) => i.code);
+      const shown = codes.slice(0, 3).join('·');
+      const suffix = codes.length >= 3 ? ' 등' : '';
+      trendBits.push(`${shown}${suffix} ${codes.length}개 항목 정상화`);
+    }
+    const summary = trendBits.length
+      ? `${trendBits.join(' · ')}. ${baseSummary}`
+      : baseSummary;
 
     return NextResponse.json({
       patient: mergedPatient,

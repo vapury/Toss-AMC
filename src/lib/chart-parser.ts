@@ -1,6 +1,6 @@
 import { getDocumentProxy } from 'unpdf';
 import { lookupBloodDict } from './blood-dict';
-import type { BloodTestItem } from './types';
+import type { BloodTestHistoryPoint, BloodTestItem } from './types';
 
 export interface ParsedChartPatient {
   owner_name: string;
@@ -141,6 +141,69 @@ const SKIP_RATIO_CODES = new Set([
   'ALB/GLOB',
 ]);
 
+// fSAA 등 참고범위가 없는 행의 SAA 기본 참고범위
+const SAA_REF_MIN = 0;
+const SAA_REF_MAX = 5;
+const SAA_REF_TEXT = '< 5.0';
+
+function normalizeValueText(raw: string): string {
+  return raw.replace(/\s+/g, '');
+}
+
+function isMedicalUnit(unit: string): boolean {
+  const u = unit.trim().toLowerCase();
+  if (!u) return false;
+  if (u.includes('/')) return true;
+  return ['fl', 'pg', '%', 'mmol', 'meq', 'ug'].includes(u);
+}
+
+function parseLabHeader(line: string): {
+  date: string;
+  datetime: string;
+  equipment: string;
+} | null {
+  const m = line.match(
+    /^(\d{4}-\d{2}-\d{2})\s+(?:(오전|오후)\s*)?(\d{1,2}):(\d{2}):(\d{2})\s+(.+)$/
+  );
+  if (!m) return null;
+
+  const date = m[1];
+  const ampm = m[2];
+  const hh = parseInt(m[3], 10);
+  const mm = m[4];
+  const ss = m[5];
+
+  let hour24 = hh;
+  if (ampm === '오전') {
+    hour24 = hh === 12 ? 0 : hh;
+  } else if (ampm === '오후') {
+    hour24 = hh === 12 ? 12 : hh < 12 ? hh + 12 : hh;
+  }
+
+  return {
+    date,
+    datetime: `${date} ${String(hour24).padStart(2, '0')}:${mm}:${ss}`,
+    equipment: m[6],
+  };
+}
+
+interface ParsedMeasurement {
+  rawCode: string;
+  valueText: string;
+  unit: string;
+  refMin: number | null;
+  refMax: number | null;
+  refText: string;
+  status: 'low' | 'normal' | 'high';
+}
+
+interface AggregatedBloodItem {
+  item: BloodTestItem;
+  history: BloodTestHistoryPoint[];
+  seenKeys: Set<string>;
+  latestKey: string;
+}
+
 export async function parseChartPdf(pdfBuffer: Uint8Array): Promise<ParsedChartResult> {
   const lines = await extractVisualLines(pdfBuffer);
 
@@ -209,91 +272,232 @@ export async function parseChartPdf(pdfBuffer: Uint8Array): Promise<ParsedChartR
 
   // 2) Lab 섹션 장비별 혈액검사 수치 추출
   let currentPanel: 'CBC' | 'Chemistry' | '기타' = '기타';
-  const items: BloodTestItem[] = [];
-  const seenCodes = new Set<string>();
+  let currentDate = '';
+  let currentDatetime = '';
+  let latestLabKey = '';
+  const labDates = new Set<string>();
+  const aggregated = new Map<string, AggregatedBloodItem>();
+  const orderedCodes: string[] = [];
+
+  const recordMeasurement = (rawCode: string, measurement: ParsedMeasurement) => {
+    const dict = lookupBloodDict(rawCode);
+    const code = dict?.code || rawCode;
+    const valueText = normalizeValueText(measurement.valueText);
+    const numVal = parseFloat(valueText.replace(/^[<>]/, ''));
+    const value = Number.isFinite(numVal) ? numVal : null;
+
+    const itemFields: Omit<BloodTestItem, 'history'> = {
+      code,
+      name_ko: dict?.name_ko || rawCode,
+      panel:
+        currentPanel !== '기타' ? currentPanel : dict?.panel || '기타',
+      category: dict?.category || '기타',
+      value,
+      value_text: valueText,
+      unit: measurement.unit,
+      ref_min: measurement.refMin,
+      ref_max: measurement.refMax,
+      ref_text: measurement.refText,
+      status: measurement.status,
+      description: dict?.description || '',
+    };
+
+    const key = currentDatetime || currentDate;
+    const historyPoint: BloodTestHistoryPoint = {
+      date: currentDate,
+      ...(currentDatetime ? { datetime: currentDatetime } : {}),
+      value,
+      value_text: valueText,
+      status: measurement.status,
+    };
+
+    let agg = aggregated.get(code);
+    if (!agg) {
+      agg = {
+        item: { ...itemFields },
+        history: [],
+        seenKeys: new Set<string>(),
+        latestKey: key,
+      };
+      aggregated.set(code, agg);
+      orderedCodes.push(code);
+    } else if (!key || key >= agg.latestKey) {
+      Object.assign(agg.item, itemFields);
+      agg.latestKey = key;
+    }
+
+    if (!key || !agg.seenKeys.has(key)) {
+      if (key) agg.seenKeys.add(key);
+      agg.history.push(historyPoint);
+    }
+  };
 
   for (const line of lines) {
     // 검사 날짜 + 장비명 헤더: 예) 2026-12-14 오전 10:11:08 ProCyte_One
-    const labHeaderM = line.match(/^(\d{4}-\d{2}-\d{2})\s+(?:오전|오후)?\s*\d{1,2}:\d{2}:\d{2}\s+(.+)$/);
-    if (labHeaderM) {
-      if (!patient.test_date) patient.test_date = labHeaderM[1];
-      currentPanel = detectPanelFromEquipment(labHeaderM[2]);
+    const labHeader = parseLabHeader(line);
+    if (labHeader) {
+      currentDate = labHeader.date;
+      currentDatetime = labHeader.datetime;
+      labDates.add(labHeader.date);
+      if (!latestLabKey || labHeader.datetime > latestLabKey) {
+        latestLabKey = labHeader.datetime;
+        patient.test_date = labHeader.date;
+      }
+      currentPanel = detectPanelFromEquipment(labHeader.equipment);
       continue;
     }
 
     // 테이블 헤더 스킵
     if (line.startsWith('검사명') && line.includes('결과값')) continue;
 
-    // 수치 행 패턴:
+    // 수치 행 패턴 (MIN/MAX/Description 포함):
     // 예1: WBC * 12.65 - 5.05 18.60 Normal
     // 예2: ALP 235 U/L ▲ 18 214 High
     // 예3: AST 77 ▲ 0 50 High
     // 예4: RDW 23.7 ▲ 13.7 22.1 High
     const rowM = line.match(
-      /^([A-Za-z0-9%/_-]+)\s+\*?\s*([<>]?[0-9]+(?:\.[0-9]+)?)\s+(?:([A-Za-z0-9/%µμ]+)\s+)?(?:-|▲|▼|H|L)?\s*([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)\s+(Normal|High|Low)\b/i
+      /^([A-Za-z0-9%/_.-]+)\s+\*?\s*([<>]\s*[0-9]+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)\s+(?:([A-Za-z0-9/%µμ]+)\s+)?(?:-|▲|▼|H|L)?\s*([0-9]+(?:\.[0-9]+)?)\s+([0-9]+(?:\.[0-9]+)?)\s+(Normal|High|Low)\b/i
     );
-    if (!rowM) continue;
+    if (rowM) {
+      const rawCode = rowM[1].trim();
+      if (SKIP_RATIO_CODES.has(rawCode.toUpperCase())) continue;
 
-    const rawCode = rowM[1].trim();
+      const rawUnit = (rowM[3] || '').trim();
+      const unit = rawUnit === '-' ? '' : rawUnit;
+      const refMin = parseFloat(rowM[4]);
+      const refMax = parseFloat(rowM[5]);
+      const descStatus = rowM[6].toLowerCase();
+      const status: 'low' | 'normal' | 'high' =
+        descStatus === 'high'
+          ? 'high'
+          : descStatus === 'low'
+            ? 'low'
+            : 'normal';
+
+      recordMeasurement(rawCode, {
+        rawCode,
+        valueText: rowM[2],
+        unit,
+        refMin: Number.isFinite(refMin) ? refMin : null,
+        refMax: Number.isFinite(refMax) ? refMax : null,
+        refText: `${rowM[4]} ~ ${rowM[5]}`,
+        status,
+      });
+      continue;
+    }
+
+    // MIN/MAX/Description 이 없는 행 (예: fSAA3.0 80.7 ug/mL, fSAA3.0 < 5.00 ug/mL)
+    const looseM = line.match(
+      /^([A-Za-z0-9%/_.-]+)\s+\*?\s*([<>]?\s*[0-9]+(?:\.[0-9]+)?)(?:\s+([A-Za-z0-9/%µμ]+))?$/
+    );
+    if (!looseM) continue;
+
+    const rawCode = looseM[1].trim();
     if (SKIP_RATIO_CODES.has(rawCode.toUpperCase())) continue;
 
-    const valueText = rowM[2].trim();
-    const rawUnit = (rowM[3] || '').trim();
-    const unit = rawUnit === '-' ? '' : rawUnit;
-    const refMin = parseFloat(rowM[4]);
-    const refMax = parseFloat(rowM[5]);
-    const descStatus = rowM[6].toLowerCase();
+    const dict = lookupBloodDict(rawCode);
+    const rawUnit = (looseM[3] || '').trim();
+    if (!dict && !isMedicalUnit(rawUnit)) continue;
 
+    const valueText = normalizeValueText(looseM[2]);
     const numVal = parseFloat(valueText.replace(/^[<>]/, ''));
     const value = Number.isFinite(numVal) ? numVal : null;
-    const status: 'low' | 'normal' | 'high' =
-      descStatus === 'high'
-        ? 'high'
-        : descStatus === 'low'
-          ? 'low'
-          : 'normal';
-
-    const dict = lookupBloodDict(rawCode);
+    const unit = rawUnit === '-' ? '' : rawUnit;
     const code = dict?.code || rawCode;
 
-    // 같은 코드 중복 방지 (최신 장비 값 우선하려면 덮어쓰기)
-    const entry: BloodTestItem = {
-      code,
-      name_ko: dict?.name_ko || rawCode,
-      panel: currentPanel !== '기타' ? currentPanel : dict?.panel || '기타',
-      category: dict?.category || '기타',
-      value,
-      value_text: valueText,
-      unit,
-      ref_min: Number.isFinite(refMin) ? refMin : null,
-      ref_max: Number.isFinite(refMax) ? refMax : null,
-      ref_text: `${rowM[4]} ~ ${rowM[5]}`,
-      status,
-      description: dict?.description || '',
-    };
-
-    if (seenCodes.has(code)) {
-      const idx = items.findIndex((x) => x.code === code);
-      if (idx >= 0) items[idx] = entry;
+    if (code === 'SAA') {
+      const status: 'low' | 'normal' | 'high' =
+        valueText.startsWith('<') ||
+        (value !== null && value < SAA_REF_MAX)
+          ? 'normal'
+          : 'high';
+      recordMeasurement(rawCode, {
+        rawCode,
+        valueText,
+        unit,
+        refMin: SAA_REF_MIN,
+        refMax: SAA_REF_MAX,
+        refText: SAA_REF_TEXT,
+        status,
+      });
     } else {
-      seenCodes.add(code);
-      items.push(entry);
+      recordMeasurement(rawCode, {
+        rawCode,
+        valueText,
+        unit,
+        refMin: null,
+        refMax: null,
+        refText: '',
+        status: 'normal',
+      });
     }
+  }
+
+  // 코드별 히스토리 정렬 및 최신 측정값 기준으로 상위 필드 유지
+  const items: BloodTestItem[] = [];
+  for (const code of orderedCodes) {
+    const agg = aggregated.get(code);
+    if (!agg) continue;
+    const sortedHistory = agg.history
+      .slice()
+      .sort((a, b) =>
+        (a.datetime || a.date).localeCompare(b.datetime || b.date)
+      );
+    if (sortedHistory.length >= 2) {
+      agg.item.history = sortedHistory;
+    } else {
+      delete agg.item.history;
+    }
+    items.push(agg.item);
   }
 
   // 3) 자동 보호자용 요약 소견 생성
   const abnormal = items.filter((i) => i.status !== 'normal');
+  const historyDates = Array.from(labDates).sort();
+  const fallbackDates = Array.from(
+    new Set(
+      items.flatMap((i) => (i.history ?? []).map((p) => p.date)).filter(Boolean)
+    )
+  ).sort();
+  const allDates = historyDates.length >= 2 ? historyDates : fallbackDates;
+  const normalizedItems = items.filter((i) => {
+    const h = i.history;
+    if (!h || h.length < 2) return false;
+    const latest = h[h.length - 1];
+    return (
+      latest.status === 'normal' &&
+      h.slice(0, -1).some((p) => p.status !== 'normal')
+    );
+  });
+
   let summary = '';
   if (items.length > 0) {
+    let baseSummary = '';
     if (abnormal.length === 0) {
-      summary = `총 ${items.length}개 혈액검사 항목이 모두 정상 범위로 확인되었습니다.`;
+      baseSummary = `총 ${items.length}개 혈액검사 항목이 모두 정상 범위로 확인되었습니다.`;
     } else {
       const abnCats = Array.from(new Set(abnormal.map((i) => i.category)));
       const abnList = abnormal
         .map((i) => `${i.code}(${i.status === 'high' ? '높음' : '낮음'})`)
         .join(', ');
-      summary = `총 ${items.length}개 항목 중 ${items.length - abnormal.length}개는 정상이며, ${abnCats.join('·')} 관련 ${abnormal.length}개 항목(${abnList})이 참고 범위를 벗어나 수의사와 함께 확인이 필요합니다.`;
+      baseSummary = `총 ${items.length}개 항목 중 ${items.length - abnormal.length}개는 정상이며, ${abnCats.join('·')} 관련 ${abnormal.length}개 항목(${abnList})이 참고 범위를 벗어나 수의사와 함께 확인이 필요합니다.`;
     }
+
+    const trendBits: string[] = [];
+    if (allDates.length >= 2) {
+      trendBits.push(
+        `검사 기간 ${allDates[0]} ~ ${allDates[allDates.length - 1]} (${allDates.length}회 검사)`
+      );
+    }
+    if (normalizedItems.length > 0) {
+      const codes = normalizedItems.map((i) => i.code);
+      const shown = codes.slice(0, 3).join('·');
+      const suffix = codes.length >= 3 ? ' 등' : '';
+      trendBits.push(`${shown}${suffix} ${codes.length}개 항목 정상화`);
+    }
+    summary = trendBits.length
+      ? `${trendBits.join(' · ')}. ${baseSummary}`
+      : baseSummary;
   }
 
   return { patient, items, summary };

@@ -13,6 +13,14 @@ export interface HospitalSettings {
   idle_show_clock?: number;
 }
 
+export interface BloodTestHistoryPoint {
+  date: string;       // YYYY-MM-DD
+  datetime?: string;  // YYYY-MM-DD HH:MM:SS (24h, for sorting)
+  value: number | null;
+  value_text: string;
+  status: 'low' | 'normal' | 'high';
+}
+
 export interface BloodTestItem {
   code: string;
   name_ko: string;
@@ -26,6 +34,7 @@ export interface BloodTestItem {
   ref_text: string;
   status: 'low' | 'normal' | 'high';
   description: string;
+  history?: BloodTestHistoryPoint[];
 }
 
 export interface BloodReportRecord {

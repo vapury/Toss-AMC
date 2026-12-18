@@ -12,7 +12,229 @@ import {
 import type { BloodReportRecord, BloodTestItem } from '@/lib/types';
 import { fastTap } from '@/lib/fastTap';
 
-export type BloodFilter = 'all' | 'CBC' | 'Chemistry' | 'abnormal';
+export type BloodFilter = 'all' | 'CBC' | 'Chemistry' | 'abnormal' | 'trend';
+
+const TREND_STATUS_COLOR: Record<'low' | 'normal' | 'high', string> = {
+  low: '#f59e0b',
+  normal: '#10b981',
+  high: '#f43f5e',
+};
+
+function formatShortDate(date: string): string {
+  const ymd = (date || '').slice(0, 10);
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}/${m[3]}` : ymd;
+}
+
+function formatDeltaAbs(delta: number): string {
+  const abs = Math.abs(delta);
+  const fixed = abs >= 10 ? abs.toFixed(1) : abs.toFixed(2);
+  return fixed.replace(/\.?0+$/, '') || '0';
+}
+
+function getTrendBadge(
+  item: BloodTestItem
+): { label: string; className: string } | null {
+  const history = item.history;
+  if (!history || history.length < 2) return null;
+  const latest = history[history.length - 1];
+  const prev = history[history.length - 2];
+
+  if (prev.status !== 'normal' && latest.status === 'normal') {
+    return {
+      label: '정상화 ✓',
+      className: 'bg-emerald-100 text-emerald-700',
+    };
+  }
+
+  if (
+    typeof latest.value === 'number' &&
+    typeof prev.value === 'number' &&
+    Number.isFinite(latest.value) &&
+    Number.isFinite(prev.value)
+  ) {
+    const delta = latest.value - prev.value;
+    let className = 'bg-slate-100 text-slate-600';
+    if (latest.status === 'high') {
+      className = 'bg-rose-100 text-rose-700';
+    } else if (latest.status === 'low') {
+      className = 'bg-amber-100 text-amber-700';
+    } else if (delta !== 0) {
+      className = 'bg-emerald-100 text-emerald-700';
+    }
+    const label =
+      delta > 0
+        ? `▲ +${formatDeltaAbs(delta)}`
+        : delta < 0
+          ? `▼ -${formatDeltaAbs(delta)}`
+          : '– 0';
+    return { label, className };
+  }
+  return null;
+}
+
+function getTrendBounds(item: BloodTestItem): { minVal: number; maxVal: number } {
+  const vals: number[] = [];
+  for (const p of item.history ?? []) {
+    if (typeof p.value === 'number' && Number.isFinite(p.value)) {
+      vals.push(p.value);
+    }
+  }
+  if (typeof item.ref_min === 'number' && Number.isFinite(item.ref_min)) {
+    vals.push(item.ref_min);
+  }
+  if (typeof item.ref_max === 'number' && Number.isFinite(item.ref_max)) {
+    vals.push(item.ref_max);
+  }
+  if (vals.length === 0) return { minVal: 0, maxVal: 1 };
+  let minVal = Math.min(...vals);
+  let maxVal = Math.max(...vals);
+  if (minVal === maxVal) {
+    minVal -= 1;
+    maxVal += 1;
+  }
+  const pad = (maxVal - minVal) * 0.15;
+  return { minVal: minVal - pad, maxVal: maxVal + pad };
+}
+
+function TrendSparkline({
+  item,
+  focused,
+}: {
+  item: BloodTestItem;
+  focused: boolean;
+}) {
+  const history = item.history ?? [];
+  if (history.length < 2) return null;
+
+  const width = 320;
+  const height = focused ? 156 : 64;
+  const padX = focused ? 28 : 14;
+  const padTop = focused ? 30 : 10;
+  const padBottom = focused ? 28 : 10;
+  const chartW = width - padX * 2;
+  const chartH = height - padTop - padBottom;
+  const { minVal, maxVal } = getTrendBounds(item);
+  const span = maxVal - minVal || 1;
+  const xFor = (idx: number) =>
+    padX + (idx / (history.length - 1)) * chartW;
+  const yFor = (v: number) => padTop + (1 - (v - minVal) / span) * chartH;
+  const usableValue = (idx: number): number => {
+    const p = history[idx];
+    if (typeof p.value === 'number' && Number.isFinite(p.value)) return p.value;
+    if (item.ref_min !== null && item.ref_max !== null) {
+      return (item.ref_min + item.ref_max) / 2;
+    }
+    return (minVal + maxVal) / 2;
+  };
+  const points = history.map((p, idx) => ({
+    p,
+    x: xFor(idx),
+    y: yFor(usableValue(idx)),
+  }));
+  const polylinePoints = points
+    .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+    .join(' ');
+
+  const hasRefBand =
+    typeof item.ref_min === 'number' &&
+    typeof item.ref_max === 'number' &&
+    Number.isFinite(item.ref_min) &&
+    Number.isFinite(item.ref_max) &&
+    item.ref_max > item.ref_min;
+  const bandTop = hasRefBand
+    ? Math.min(yFor(item.ref_max as number), yFor(item.ref_min as number))
+    : 0;
+  const bandHeight = hasRefBand
+    ? Math.abs(yFor(item.ref_min as number) - yFor(item.ref_max as number))
+    : 0;
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="w-full h-auto block"
+      role="img"
+      aria-label={`${item.name_ko || item.code} 변화 추이`}
+    >
+      {hasRefBand && (
+        <rect
+          x={4}
+          y={bandTop}
+          width={width - 8}
+          height={Math.max(1, bandHeight)}
+          rx={4}
+          fill="#10b981"
+          fillOpacity={0.12}
+        />
+      )}
+      <polyline
+        points={polylinePoints}
+        fill="none"
+        stroke="#64748b"
+        strokeWidth={focused ? 2.2 : 1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {points.map(({ p, x, y }, idx) => {
+        const isLatest = idx === points.length - 1;
+        const color = TREND_STATUS_COLOR[p.status];
+        return (
+          <g key={`${p.datetime || p.date}-${idx}`}>
+            {isLatest && (
+              <circle
+                cx={x}
+                cy={y}
+                r={focused ? 8 : 6}
+                fill={color}
+                fillOpacity={0.18}
+              />
+            )}
+            <circle
+              cx={x}
+              cy={y}
+              r={
+                focused
+                  ? isLatest
+                    ? 5
+                    : 3.6
+                  : isLatest
+                    ? 4.2
+                    : 2.8
+              }
+              fill={color}
+              stroke="#ffffff"
+              strokeWidth={1.5}
+            />
+            {focused && p.value_text && (
+              <text
+                x={x}
+                y={Math.max(11, y - 10)}
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight={isLatest ? 800 : 600}
+                fill={isLatest ? color : '#475569'}
+              >
+                {p.value_text}
+              </text>
+            )}
+            {focused && (
+              <text
+                x={x}
+                y={height - 8}
+                textAnchor="middle"
+                fontSize="9"
+                fontWeight={isLatest ? 700 : 500}
+                fill={isLatest ? '#0f172a' : '#64748b'}
+              >
+                {formatShortDate(p.date)}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
 
 function calcGaugePercent(item: BloodTestItem): number {
   if (
@@ -259,15 +481,36 @@ export default function BloodReportKiosk({
   const abnormalItems = report.items.filter((i) => i.status !== 'normal');
   const cbcItems = report.items.filter((i) => i.panel === 'CBC');
   const chemItems = report.items.filter((i) => i.panel === 'Chemistry');
+  const trendItems = report.items.filter(
+    (i) => (i.history?.length ?? 0) >= 2
+  );
+  const hasTrend = report.items.some((i) => (i.history?.length ?? 0) >= 2);
+  const trendDates = Array.from(
+    new Set(
+      report.items
+        .flatMap((i) => (i.history ?? []).map((p) => p.date))
+        .filter(Boolean)
+    )
+  ).sort();
+  const trendRangeLabel =
+    hasTrend && trendDates.length >= 2
+      ? `${formatShortDate(trendDates[0])} ~ ${formatShortDate(
+          trendDates[trendDates.length - 1]
+        )} · ${trendDates.length}회 추이`
+      : hasTrend
+        ? `${trendDates.length}회 추이`
+        : '';
 
   const panelItems =
-    filter === 'abnormal'
-      ? abnormalItems
-      : filter === 'CBC'
-        ? cbcItems
-        : filter === 'Chemistry'
-          ? chemItems
-          : report.items;
+    filter === 'trend'
+      ? trendItems
+      : filter === 'abnormal'
+        ? abnormalItems
+        : filter === 'CBC'
+          ? cbcItems
+          : filter === 'Chemistry'
+            ? chemItems
+            : report.items;
 
   // CBC 또는 Chemistry 탭 선택 시 해당 패널의 서브 카테고리 목록 생성
   const subCategories: { name: string; count: number; hasAbnormal: boolean }[] =
@@ -368,9 +611,16 @@ export default function BloodReportKiosk({
               {report.pet_breed ? ` (${report.pet_breed})` : ''}
             </h1>
           </div>
-          <span className="text-xs font-semibold text-slate-400 shrink-0">
-            {report.test_date}
-          </span>
+          <div className="flex flex-col items-end shrink-0">
+            <span className="text-xs font-semibold text-slate-400">
+              {report.test_date}
+            </span>
+            {hasTrend && trendRangeLabel && (
+              <span className="text-[10px] font-bold text-emerald-600 whitespace-nowrap">
+                {trendRangeLabel}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* CBC / Chemistry / 주의 항목 탭 바 (줄바꿈 허용으로 가로 스크롤 터치 씹힘 방지) */}
@@ -410,6 +660,19 @@ export default function BloodReportKiosk({
               }`}
             >
               Chemistry ({chemItems.length})
+            </button>
+          )}
+          {hasTrend && (
+            <button
+              type="button"
+              {...fastTap(() => handleFilterClick('trend'))}
+              className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold transition-colors ${
+                filter === 'trend'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              변화 추이 ({trendItems.length})
             </button>
           )}
           {abnormalItems.length > 0 && (
@@ -497,6 +760,8 @@ export default function BloodReportKiosk({
                 const isLow = item.status === 'low';
                 const isFocused = focusedCode === item.code;
                 const dimmed = focusedCode !== null && !isFocused;
+                const hasItemHistory = (item.history?.length ?? 0) >= 2;
+                const trendBadge = hasItemHistory ? getTrendBadge(item) : null;
 
                 return (
                   <div
@@ -545,6 +810,13 @@ export default function BloodReportKiosk({
                             </span>
                           )}
                         </span>
+                        {trendBadge && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap ${trendBadge.className}`}
+                          >
+                            {trendBadge.label}
+                          </span>
+                        )}
                         <span
                           className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
                             isHigh
@@ -559,27 +831,76 @@ export default function BloodReportKiosk({
                       </div>
                     </div>
 
-                    {/* 슬림 게이지 바 + 정상 범위 */}
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1 h-2 rounded-full bg-slate-100 overflow-visible flex">
-                        <div className="w-1/4 h-full rounded-l-full bg-amber-100/90" />
-                        <div className="w-2/4 h-full bg-emerald-200" />
-                        <div className="w-1/4 h-full rounded-r-full bg-rose-100/90" />
-                        <div
-                          style={{ left: `${pos}%` }}
-                          className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow ${
-                            isHigh
-                              ? 'bg-rose-600'
-                              : isLow
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-600'
-                          }`}
-                        />
+                    {hasItemHistory ? (
+                      <div className="space-y-1">
+                        <TrendSparkline item={item} focused={isFocused} />
+                        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] leading-none">
+                          {(item.history ?? []).map((p, hIdx) => {
+                            const isLatest =
+                              hIdx === (item.history?.length ?? 0) - 1;
+                            return (
+                              <span
+                                key={`${p.datetime || p.date}-${hIdx}`}
+                                className="inline-flex items-center gap-1"
+                              >
+                                {hIdx > 0 && (
+                                  <span className="text-slate-300 font-bold">
+                                    →
+                                  </span>
+                                )}
+                                <span className="inline-flex items-baseline gap-0.5 tabular-nums">
+                                  <span className="text-slate-400 font-semibold">
+                                    {formatShortDate(p.date)}
+                                  </span>
+                                  <span
+                                    className={
+                                      isLatest
+                                        ? `font-extrabold ${
+                                            p.status === 'high'
+                                              ? 'text-rose-600'
+                                              : p.status === 'low'
+                                                ? 'text-amber-600'
+                                                : 'text-emerald-700'
+                                          }`
+                                        : 'font-semibold text-slate-600'
+                                    }
+                                  >
+                                    {p.value_text}
+                                  </span>
+                                </span>
+                              </span>
+                            );
+                          })}
+                          {item.ref_text && (
+                            <span className="ml-auto text-slate-400 font-semibold whitespace-nowrap">
+                              정상 {item.ref_text}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">
-                        {item.ref_text || '-'}
-                      </span>
-                    </div>
+                    ) : (
+                      /* 슬림 게이지 바 + 정상 범위 */
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1 h-2 rounded-full bg-slate-100 overflow-visible flex">
+                          <div className="w-1/4 h-full rounded-l-full bg-amber-100/90" />
+                          <div className="w-2/4 h-full bg-emerald-200" />
+                          <div className="w-1/4 h-full rounded-r-full bg-rose-100/90" />
+                          <div
+                            style={{ left: `${pos}%` }}
+                            className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white shadow ${
+                              isHigh
+                                ? 'bg-rose-600'
+                                : isLow
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-600'
+                            }`}
+                          />
+                        </div>
+                        <span className="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">
+                          {item.ref_text || '-'}
+                        </span>
+                      </div>
+                    )}
 
                     {/* 설명 */}
                     {item.description && (
