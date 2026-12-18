@@ -837,7 +837,9 @@ export default function BloodReportAdmin({
         style={{
           width: mirrorExpanded
             ? undefined
-            : `${Math.max(420, kioskViewport.width + 28)}px`,
+            : activeReport
+              ? `${Math.min(640, Math.max(420, kioskViewport.width + 28))}px`
+              : '460px',
         }}
         className="max-w-full shrink-0 xl:sticky xl:top-20"
       >
