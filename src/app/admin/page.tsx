@@ -673,6 +673,15 @@ export default function AdminPage() {
           <Link href="/" className="text-lg font-bold text-blue-600">
             {settings.hospital_name}
           </Link>
+          <span
+            title={`빌드: ${process.env.NEXT_PUBLIC_BUILD_SHA || 'dev'} (${process.env.NEXT_PUBLIC_BUILD_TIME || 'local'})`}
+            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-mono font-semibold text-slate-500"
+          >
+            {process.env.NEXT_PUBLIC_BUILD_SHA || 'dev'}
+            {process.env.NEXT_PUBLIC_BUILD_TIME
+              ? ` · ${process.env.NEXT_PUBLIC_BUILD_TIME}`
+              : ''}
+          </span>
           <div className="flex items-center bg-slate-100 p-1 rounded-xl">
             <button
               type="button"
